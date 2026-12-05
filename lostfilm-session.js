@@ -7,14 +7,21 @@
         var html = $(
             '<div style="padding:15px;color:#fff;">' +
             '<div style="font-size:13px;color:#888;margin-bottom:5px;">lf_session (cookie)</div>' +
-            '<input type="text" id="lf_session_input" value="' + current + '" style="width:100%;padding:8px;background:#222;border:1px solid #444;color:#fff;border-radius:4px;font-size:12px;">' +
-            '<div style="font-size:11px;color:#666;margin-top:4px;">Значение cookie lf_session с сайта LostFilm. Хранится только на этом устройстве.</div>' +
+            '<div id="lf_session_field" class="selector" style="padding:10px;background:#222;border:1px solid #444;border-radius:4px;font-size:12px;word-break:break-all;"></div>' +
+            '<div style="font-size:11px;color:#666;margin-top:4px;">Нажмите на поле выше — откроется клавиатура. Значение берите из cookie lf_session на lostfilm.tv.</div>' +
             '<div style="display:flex;gap:10px;margin-top:15px;">' +
             '<button id="lf_save" class="selector" style="padding:8px 14px;background:#333;color:#fff;border:1px solid #555;border-radius:4px;">Сохранить</button>' +
             '<button id="lf_clear" class="selector" style="padding:8px 14px;background:#333;color:#fff;border:1px solid #555;border-radius:4px;">Очистить</button>' +
             '</div>' +
             '</div>'
         );
+
+        var pending = current;
+
+        function paintField() {
+            html.find('#lf_session_field').text(pending ? pending : '— пусто, нажмите чтобы ввести —');
+        }
+        paintField();
 
         Lampa.Modal.open({
             title: 'LostFilm: управление сессией',
@@ -23,19 +30,27 @@
             onBack: function () { Lampa.Modal.close(); Lampa.Controller.toggle('content'); }
         });
 
+        html.find('#lf_session_field').on('hover:enter', function () {
+            Lampa.Input.edit({
+                title: 'lf_session',
+                value: pending,
+                free: true
+            }, function (value) {
+                pending = (value || '').trim();
+                paintField();
+            });
+        });
+
         html.find('#lf_save').on('hover:enter', function () {
-            var val = html.find('#lf_session_input').val().trim();
-            Lampa.Storage.set('lf_session', val);
-            Lampa.Noty.show(val ? 'Сессия сохранена' : 'Поле пустое — сохранено пустое значение');
+            Lampa.Storage.set('lf_session', pending);
+            Lampa.Noty.show(pending ? 'Сессия сохранена' : 'Сохранено пустое значение');
             Lampa.Modal.close();
             Lampa.Controller.toggle('content');
         });
 
         html.find('#lf_clear').on('hover:enter', function () {
-            Lampa.Storage.set('lf_session', '');
-            Lampa.Noty.show('Сессия очищена');
-            Lampa.Modal.close();
-            Lampa.Controller.toggle('content');
+            pending = '';
+            paintField();
         });
     }
 
