@@ -1,7 +1,7 @@
 (function () {
     'use strict';
 
-    var RSS = 'https://www.lostfilm.run/rss.xml';
+    var RSS = 'https://noisy-shadow-8718.maslennikovoi.workers.dev';
     var API = 'https://www.lostfilm.run/ajaxik.php';
 
     var SOURCES = [
