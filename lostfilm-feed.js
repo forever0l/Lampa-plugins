@@ -3,10 +3,14 @@
 
     var RSS = 'https://www.lostfilm.run/rss.xml';
     var API = 'https://www.lostfilm.run/ajaxik.php';
-    var PROXIES = [
-        'https://api.allorigins.win/raw?url=',
-        'https://api.codetabs.com/v1/proxy?quest=',
-        'https://corsproxy.io/?url='
+
+    var SOURCES = [
+        { name: 'напрямую',        url: RSS },
+        { name: 'allorigins raw',  url: 'https://api.allorigins.win/raw?url=' + encodeURIComponent(RSS) },
+        { name: 'allorigins json', url: 'https://api.allorigins.win/get?url=' + encodeURIComponent(RSS), json: 'contents' },
+        { name: 'codetabs',        url: 'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(RSS) },
+        { name: 'corsproxy.io',    url: 'https://corsproxy.io/?url=' + encodeURIComponent(RSS) },
+        { name: 'jina',            url: 'https://r.jina.ai/' + RSS }
     ];
 
     // ---------- HTTP ----------
@@ -16,7 +20,7 @@
         try {
             var x = new XMLHttpRequest();
             x.open(opts.method || 'GET', url, true);
-            x.timeout = 30000;
+            x.timeout = 20000;
             x.onload = function () {
                 if (x.status >= 200 && x.status < 300) ok(x.responseText);
                 else fail('HTTP ' + x.status);
@@ -29,16 +33,58 @@
     }
 
     function fetchFeed(ok, fail) {
-        xhr(RSS, {}, function (t) { ok(parseRSS(t)); }, function () {
-            var i = 0;
-            function next() {
-                if (i >= PROXIES.length) return fail('все источники недоступны');
-                var px = PROXIES[i] + encodeURIComponent(RSS);
-                i++;
-                xhr(px, {}, function (t) { ok(parseRSS(t)); }, next);
-            }
-            next();
-        });
+        var log = [];
+        var i = 0;
+
+        function next() {
+            if (i >= SOURCES.length) return fail(log.join(' | '));
+            var src = SOURCES[i];
+            i++;
+            xhr(src.url, {}, function (t) {
+                try {
+                    if (src.json) {
+                        var j = JSON.parse(t);
+                        t = j[src.json] || '';
+                        if (!t) throw new Error('пусто');
+                    }
+                    ok(parseRSS(t));
+                } catch (e) {
+                    log.push(src.name + ': не XML (' + e.message + ')');
+                    next();
+                }
+            }, function (err) {
+                log.push(src.name + ': ' + err);
+                next();
+            });
+        }
+        next();
+    }
+
+    // ---------- Разбор RSS ----------
+
+    function parseRSS(text) {
+        var doc = new DOMParser().parseFromString(text, 'text/xml');
+        var items = doc.querySelectorAll('item');
+        var out = [];
+
+        for (var i = 0; i < items.length; i++) {
+            var item = items[i];
+            var title = tag(item, 'title');
+            var m = /S(\d+)E(\d+)/i.exec(title);
+            out.push({
+                title:  title,
+                name:   title.split('(')[0].trim(),
+                season: m ? parseInt(m[1], 10) : 0,
+                ep:     m ? parseInt(m[2], 10) : 0,
+                guid:   tag(item, 'guid') || tag(item, 'link')
+            });
+        }
+        return out;
+
+        function tag(item, name) {
+            var n = item.querySelector(name);
+            return n ? (n.textContent || '').trim() : '';
+        }
     }
 
     // ---------- API LostFilm ----------
@@ -73,39 +119,12 @@
             var map = {};
             if (r && !r.error && r.data) {
                 r.data.forEach(function (code) {
-                    var p = String(code).split('-'); // "145-7-1"
+                    var p = String(code).split('-');
                     if (p.length >= 3) map[p[1] + 'x' + p[2]] = true;
                 });
             }
             ok(map);
         }, fail);
-    }
-
-    // ---------- Разбор RSS ----------
-
-    function parseRSS(text) {
-        var doc = new DOMParser().parseFromString(text, 'text/xml');
-        var items = doc.querySelectorAll('item');
-        var out = [];
-
-        for (var i = 0; i < items.length; i++) {
-            var item = items[i];
-            var title = tag(item, 'title');
-            var m = /S(\d+)E(\d+)/i.exec(title);
-            out.push({
-                title:  title,
-                name:   title.split('(')[0].trim(),
-                season: m ? parseInt(m[1], 10) : 0,
-                ep:     m ? parseInt(m[2], 10) : 0,
-                guid:   tag(item, 'guid') || tag(item, 'link')
-            });
-        }
-        return out;
-
-        function tag(item, name) {
-            var n = item.querySelector(name);
-            return n ? (n.textContent || '').trim() : '';
-        }
     }
 
     // ---------- Локальные метки ----------
@@ -206,8 +225,8 @@
                         }, function () { failed++; finishOne(); });
                     }, function () { failed++; finishOne(); });
                 });
-            }, function (err) {
-                status.text('Не удалось загрузить ленту: ' + err);
+            }, function (log) {
+                status.html('Не удалось загрузить ленту.<br><small style="opacity:0.7">' + log + '</small>');
             });
         } catch (e) {
             if (Lampa.Noty) Lampa.Noty.show('LostFilm: ошибка — ' + e.message);
