@@ -3,21 +3,20 @@
 
     var RSS = 'https://www.lostfilm.run/rss.xml';
     var API = 'https://www.lostfilm.run/ajaxik.php';
-    // Добавили ещё два резервных прокси
     var PROXIES = [
         'https://api.allorigins.win/raw?url=',
         'https://api.codetabs.com/v1/proxy?quest=',
-        'https://corsproxy.io/?url=',
-        'https://crossorigin.me/',
-        'https://multicors.com/raw?url='
+        'https://corsproxy.io/?url='
     ];
+
+    // ---------- HTTP ----------
 
     function xhr(url, opts, ok, fail) {
         opts = opts || {};
         try {
             var x = new XMLHttpRequest();
             x.open(opts.method || 'GET', url, true);
-            x.timeout = 30000; // Увеличили таймаут до 30 сек
+            x.timeout = 30000;
             x.onload = function () {
                 if (x.status >= 200 && x.status < 300) ok(x.responseText);
                 else fail('HTTP ' + x.status);
@@ -30,7 +29,7 @@
     }
 
     function fetchFeed(ok, fail) {
-        xhr(RSS, {}, function (t) { ok(parseRSS(t)); }, function (err) {
+        xhr(RSS, {}, function (t) { ok(parseRSS(t)); }, function () {
             var i = 0;
             function next() {
                 if (i >= PROXIES.length) return fail('все источники недоступны');
@@ -42,16 +41,17 @@
         });
     }
 
+    // ---------- API LostFilm ----------
+
     function session() {
         return Lampa.Storage.get('lf_session', '');
     }
 
     function lfApi(params, ok, fail) {
         var body = new URLSearchParams(params).toString();
-        xhr(API, { method: 'POST', body: body },
-            function (t) {
-                try { ok(JSON.parse(t)); } catch (e) { fail('битый ответ'); }
-            }, fail);
+        xhr(API, { method: 'POST', body: body }, function (t) {
+            try { ok(JSON.parse(t)); } catch (e) { fail('битый ответ'); }
+        }, fail);
     }
 
     function findSeriesId(name, ok, fail) {
@@ -59,7 +59,7 @@
         if (cache[name]) return ok(cache[name]);
 
         lfApi({ act: 'serial', type: 'search', o: 0, s: 2, q: name }, function (r) {
-            var found = r && r.data && r.data.length ? r.data.id : 0;
+            var found = r && r.data && r.data.length ? r.data[0].id : 0;
             if (found) {
                 cache[name] = found;
                 Lampa.Storage.set('lostfilm_ids', cache);
@@ -73,46 +73,52 @@
             var map = {};
             if (r && !r.error && r.data) {
                 r.data.forEach(function (code) {
-                    var p = String(code).split('-');
-                    if (p.length >= 3) map[p + 'x' + p] = true; [1](https://lampaguide.com/stability)[2](https://otvet.mail.ru/question/223409588)
+                    var p = String(code).split('-'); // "145-7-1"
+                    if (p.length >= 3) map[p[1] + 'x' + p[2]] = true;
                 });
             }
             ok(map);
         }, fail);
     }
 
+    // ---------- Разбор RSS ----------
+
     function parseRSS(text) {
         var doc = new DOMParser().parseFromString(text, 'text/xml');
         var items = doc.querySelectorAll('item');
-        var out = ;
+        var out = [];
 
         for (var i = 0; i < items.length; i++) {
             var item = items[i];
-            var title = tag('title');
+            var title = tag(item, 'title');
             var m = /S(\d+)E(\d+)/i.exec(title);
             out.push({
                 title:  title,
-                name:   title.split('(').trim(),
-                season: m ? parseInt(m, 10) : 0, [1](https://lampaguide.com/stability)
-                ep:     m ? parseInt(m, 10) : 0, [2](https://otvet.mail.ru/question/223409588)
-                guid:   tag('guid') || tag('link')
+                name:   title.split('(')[0].trim(),
+                season: m ? parseInt(m[1], 10) : 0,
+                ep:     m ? parseInt(m[2], 10) : 0,
+                guid:   tag(item, 'guid') || tag(item, 'link')
             });
         }
         return out;
 
-        function tag(name) {
+        function tag(item, name) {
             var n = item.querySelector(name);
             return n ? (n.textContent || '').trim() : '';
         }
     }
 
+    // ---------- Локальные метки ----------
+
     function localMarks() {
         return Lampa.Storage.get('lostfilm_seen', {});
     }
 
+    // ---------- Экран ----------
+
     function showFeed() {
         try {
-            var html = \$(
+            var html = $(
                 '<div>' +
                 '<div class="lf-status selector" style="padding:0.5em 1em;font-size:0.85em;opacity:0.6">Загружаю ленту…</div>' +
                 '<div class="lf-list"></div>' +
@@ -138,7 +144,7 @@
                 episodes.forEach(function (ep) {
                     ep.watched = !!localMarks()[ep.guid];
 
-                    ep.el = \$(
+                    ep.el = $(
                         '<div class="lostfilm-item selector" style="padding:0.7em;border-bottom:1px solid rgba(255,255,255,0.1)">' +
                         '<div>' + ep.title + '</div>' +
                         '<div class="lf-mark" style="font-size:0.9em"></div></div>'
@@ -168,7 +174,7 @@
                 }
 
                 status.text('Сверяю метки с сайтом…');
-                var names = ;
+                var names = [];
                 var seen = {};
                 episodes.forEach(function (ep) {
                     if (!seen[ep.name]) { seen[ep.name] = true; names.push(ep.name); }
@@ -179,7 +185,6 @@
                 function finishOne() {
                     done++;
                     if (done === names.length) {
-                        if (done === 0) return;
                         status.text(updated
                             ? 'Метки с сайта: обновлено ' + updated
                             : 'Сайт доступен, новых отметок нет' + (failed ? ' (ошибок: ' + failed + ')' : ''));
@@ -198,11 +203,10 @@
                                 }
                             });
                             finishOne();
-                        }, function (err) { failed++; status.text('Ошибка API: ' + err); finishOne(); });
-                    }, function (err) { failed++; status.text('Ошибка поиска ID: ' + err); finishOne(); });
+                        }, function () { failed++; finishOne(); });
+                    }, function () { failed++; finishOne(); });
                 });
             }, function (err) {
-                // Теперь тут будет точный код ошибки
                 status.text('Не удалось загрузить ленту: ' + err);
             });
         } catch (e) {
@@ -210,15 +214,17 @@
         }
     }
 
+    // ---------- Инициализация ----------
+
     function start() {
         try {
-            var item = \$(
+            var item = $(
                 '<li class="menu__item selector" data-action="lostfilm_feed">' +
                 '<div class="menu__ico"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="6.2" cy="17.5" r="2.4"/><path d="M4 4.5a15.5 15.5 0 0 1 15.5 15.5h-2.9A12.6 12.6 0 0 0 4 7.4zm0 5.4a10.1 10.1 0 0 1 10.1 10.1h-2.9A7.2 7.2 0 0 0 4 12.8z"/></svg></div>' +
                 '<div class="menu__text">LostFilm: новинки</div></li>'
             );
             item.on('hover:enter', showFeed);
-            \$('.menu .menu__list').eq(0).append(item);
+            $('.menu .menu__list').eq(0).append(item);
         } catch (e) {
             if (Lampa.Noty) Lampa.Noty.show('LostFilm init: ' + e.message);
         }
